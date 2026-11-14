@@ -8,7 +8,8 @@ A small website for the Skyline Speakers workshop at Alpha School Chicago.
   - **Groups**: drag students between groups (WL/LL, L1, L2, MS, or new ones), set each group's color and per-speaker time goal, and spotlight a group's stops on the river map.
   - **Students**: roster with group, password (always visible; click to change, ↻ to reset, or reset everyone at once), stops (a multi-select dropdown to assign stops), time, status, last edit. Add or remove students. Download a JSON backup.
   - **Resources**: every building with its photo, facts, year, architect and stories from a volunteer river tour guide, searchable. Students see the same stories in a 📚 Resources section beside each stop and in "Browse all buildings & stories".
-  - **Print**: the full run of show with every script in tour order, and printable login cards with each student's password.
+  - **Teams**: four teams (rename and recolor them). Drag students onto a team, or pick a team from the dropdown on the Students tab. Students see their team badge and teammates on their page.
+  - **Print**: one click prints every script in tour order (cover page with the run of show, then each stop on its own page); choose "Save as PDF" in the print window for a single PDF. Print one student's script from the Print tab or their Scripts panel. Login cards with passwords are here too.
 
 ## Student data stays out of this repo
 

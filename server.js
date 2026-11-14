@@ -75,6 +75,40 @@ function stopsOf(config) {
 }
 const publicStudent = ({ pin, ...rest }) => rest;
 
+// Teams (four by default) live in their own record, like ratings, so a guide
+// assigning teams can never collide with a student's autosave.
+const DEFAULT_TEAMS = [
+  { id: 'team-1', name: 'Team 1', color: '#7b4ce0' },
+  { id: 'team-2', name: 'Team 2', color: '#e07b1f' },
+  { id: 'team-3', name: 'Team 3', color: '#0f9fb5' },
+  { id: 'team-4', name: 'Team 4', color: '#c23b8e' },
+];
+// Team names/colors are one record; each student's team is its own record
+// ("teammember:<id>"), and so is each guide rating ("rating:<id>"), so quick
+// clicks on different students can never overwrite each other.
+async function getTeamDefs() {
+  const t = (await store.get('teams')) || {};
+  return Array.isArray(t.teams) ? t.teams : DEFAULT_TEAMS;
+}
+async function getTeams(ids) {
+  const teams = await getTeamDefs();
+  const valid = new Set(teams.map((t) => t.id));
+  const vals = await store.mget(ids.map((id) => `teammember:${id}`));
+  const members = {};
+  ids.forEach((id, i) => { const tid = vals[i] && vals[i].team; if (tid && valid.has(tid)) members[id] = tid; });
+  return { teams, members };
+}
+async function getRatings(ids) {
+  const legacy = (await store.get('ratings')) || {}; // older single-record ratings
+  const vals = await store.mget(ids.map((id) => `rating:${id}`));
+  const out = {};
+  ids.forEach((id, i) => {
+    const r = vals[i] ?? legacy[id];
+    if (r && (r.color || r.note)) out[id] = r;
+  });
+  return out;
+}
+
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 app.use('/api', wrap(async (req, res, next) => {
@@ -167,7 +201,10 @@ app.get('/api/my', needStudent, wrap(async (req, res) => {
   const me = students.find((s) => s.id === req.session.studentId);
   if (!me) return res.status(404).json({ error: 'Student not found.' });
   const group = req.config.groups.find((g) => g.id === me.group);
-  res.json({ student: publicStudent(me), group, tour: tourContext(req.config, students, me.id) });
+  const { teams, members } = await getTeams(req.config.studentIds);
+  const team = teams.find((t) => t.id === members[me.id]) || null;
+  const teammates = team ? students.filter((s) => s.id !== me.id && members[s.id] === team.id).map((s) => s.name).sort() : [];
+  res.json({ student: publicStudent(me), group, team, teammates, tour: tourContext(req.config, students, me.id) });
 }));
 
 function applySegmentEdit(seg, body, stops) {
@@ -228,30 +265,56 @@ app.put('/api/my/status', needStudent, wrap(async (req, res) => {
 app.get('/api/admin/state', needAdmin, wrap(async (req, res) => {
   const { groups, legs, layout, customStops } = req.config;
   const students = await allStudents(req.config);
-  const ratings = (await store.get('ratings')) || {};
-  res.json({ groups, legs, layout, customStops, stops: stopsOf(req.config), students, ratings, storage: store.kind });
+  const ratings = await getRatings(req.config.studentIds);
+  const teams = await getTeams(req.config.studentIds);
+  res.json({ groups, legs, layout, customStops, stops: stopsOf(req.config), students, ratings, teams, storage: store.kind });
+}));
+
+// Rename / recolor / add / remove teams.
+app.put('/api/admin/teams', needAdmin, wrap(async (req, res) => {
+  const seen = new Set();
+  const teams = (Array.isArray(req.body.teams) ? req.body.teams : [])
+    .filter((x) => x && String(x.name || '').trim())
+    .slice(0, 12)
+    .map((x) => {
+      let id = clip(x.id, 40) || `team-${crypto.randomBytes(3).toString('hex')}`;
+      if (seen.has(id)) id = `team-${crypto.randomBytes(3).toString('hex')}`;
+      seen.add(id);
+      return { id, name: clip(String(x.name).trim(), 40), color: /^#[0-9a-f]{6}$/i.test(x.color) ? x.color : '#8a8f9c' };
+    });
+  await store.set('teams', { teams });
+  res.json(await getTeams(req.config.studentIds));
+}));
+
+// Put one student on a team (team: null takes them off).
+app.put('/api/admin/teams/members/:id', needAdmin, wrap(async (req, res) => {
+  if (!req.config.studentIds.includes(req.params.id)) return res.status(404).json({ error: 'Student not found.' });
+  const defs = await getTeamDefs();
+  if (req.body.team && !defs.some((x) => x.id === req.body.team)) return res.status(400).json({ error: 'No such team.' });
+  await store.set(`teammember:${req.params.id}`, { team: req.body.team || null });
+  res.json(await getTeams(req.config.studentIds));
 }));
 
 // Guide-only red / yellow / green progress tracking. Kept in its own record so
 // student saves never touch it and students never see it.
 app.put('/api/admin/ratings/:id', needAdmin, wrap(async (req, res) => {
-  if (!req.config.studentIds.includes(req.params.id)) return res.status(404).json({ error: 'Student not found.' });
-  const ratings = (await store.get('ratings')) || {};
-  const prev = ratings[req.params.id] || {};
+  const id = req.params.id;
+  if (!req.config.studentIds.includes(id)) return res.status(404).json({ error: 'Student not found.' });
+  const prev = (await store.get(`rating:${id}`)) ?? ((await store.get('ratings')) || {})[id] ?? {};
   const color = ['red', 'yellow', 'green'].includes(req.body.color) ? req.body.color : req.body.color === null ? null : prev.color || null;
   const note = req.body.note !== undefined ? clip(String(req.body.note), 300) : prev.note || '';
-  if (!color && !note) delete ratings[req.params.id];
-  else ratings[req.params.id] = { color, note, updatedAt: new Date().toISOString() };
-  await store.set('ratings', ratings);
-  res.json(ratings[req.params.id] || null);
+  const rec = { color, note, updatedAt: new Date().toISOString() };
+  await store.set(`rating:${id}`, rec); // saved even when empty, so an old value can't come back
+  res.json(color || note ? rec : null);
 }));
 
 app.get('/api/admin/export', needAdmin, wrap(async (req, res) => {
   const { sessionSecret, generatedAdminPassword, ...config } = req.config;
   const students = await allStudents(req.config);
   res.setHeader('Content-Disposition', `attachment; filename="skyline-speakers-${new Date().toISOString().slice(0, 10)}.json"`);
-  const ratings = (await store.get('ratings')) || {};
-  res.json({ exportedAt: new Date().toISOString(), config, students, ratings });
+  const ratings = await getRatings(req.config.studentIds);
+  const teams = await getTeams(req.config.studentIds);
+  res.json({ exportedAt: new Date().toISOString(), config, students, ratings, teams });
 }));
 
 // Replace everything with a backup file (from "Download backup" or `npm run make-import`).
@@ -289,11 +352,16 @@ app.post('/api/admin/import', needAdmin, wrap(async (req, res) => {
   config.layout = inc.layout || {};
   config.customStops = inc.customStops || [];
   await saveConfig(config);
-  if (req.body.ratings && typeof req.body.ratings === 'object') {
-    const kept = {};
-    for (const id of ids) if (req.body.ratings[id]) kept[id] = req.body.ratings[id];
-    await store.set('ratings', kept);
+  // Ratings and team members come along when the file has them; otherwise they start empty.
+  const inRatings = req.body.ratings && typeof req.body.ratings === 'object' ? req.body.ratings : {};
+  const inTeams = req.body.teams && Array.isArray(req.body.teams.teams) ? req.body.teams : null;
+  if (inTeams) await store.set('teams', { teams: inTeams.teams });
+  for (const id of ids) {
+    const r = inRatings[id];
+    await store.set(`rating:${id}`, { color: r?.color || null, note: r?.note || '', updatedAt: new Date().toISOString() });
+    await store.set(`teammember:${id}`, { team: inTeams?.members?.[id] || null });
   }
+  await store.set('ratings', {});
   res.json({ students: ids.length });
 }));
 

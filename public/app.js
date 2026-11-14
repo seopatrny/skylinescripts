@@ -45,6 +45,13 @@
   const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 24h4V12h3v12h3V6h3v18h3V14h3v10h4" stroke="#fff" stroke-width="1.8" fill="none" stroke-linejoin="round"/><path d="M2 28c4-2 8 2 14 0s10 2 14 0" stroke="#50c3e6" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>`;
 
   const state = { me: undefined, catalog: null, my: null, admin: null, tab: 'tour', hidden: new Set(), focusGroup: null };
+  // Team of a student on the guide side ({ id, name, color } or null).
+  const teamOf = (sid) => {
+    const t = state.admin && state.admin.teams;
+    if (!t) return null;
+    return t.teams.find((x) => x.id === t.members[sid]) || null;
+  };
+  const teamBadge = (team) => (team ? `<span class="team-badge" style="--tc:${esc(team.color)}">${esc(team.name)}</span>` : '');
   const stopById = (id) => state.catalog && state.catalog.stops.find((s) => s.id === id);
   const groupById = (id) => state.catalog && (state.catalog.groups.find((g) => g.id === id) || state.catalog.groups.find((g) => g.id === 'none'));
 
@@ -264,7 +271,7 @@
   }
 
   function renderStudent() {
-    const { student, group, tour } = state.my;
+    const { student, group, tour, team, teammates } = state.my;
     const total = student.segments.reduce((a, s) => a + secs(s.text), 0);
     const target = group ? group.targetSeconds : 120;
     const pct = Math.min(100, (total / target) * 100);
@@ -276,9 +283,11 @@
             <div class="muted" style="font-weight:600">Your tour script</div>
             <h1>Hi, ${esc(firstName(student.name))}!</h1>
             <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              ${team ? `<span class="team-badge big" style="--tc:${esc(team.color)}">⚑ ${esc(team.name)}</span>` : ''}
               <span class="chip"><span class="dot" style="background:${esc(group?.color)}"></span>${esc(group?.name || 'Unassigned')}</span>
               <label class="chip" style="cursor:pointer"><input type="checkbox" data-act="ready" ${student.status === 'ready' ? 'checked' : ''}> Ready for my guide to review</label>
             </div>
+            ${team ? `<div class="teammates">${teammates && teammates.length ? `Your teammates: ${teammates.map((n) => esc(n)).join(', ')}` : 'You are the first one on this team so far.'}</div>` : ''}
           </div>
           <div class="timebar">
             <div style="display:flex;justify-content:space-between;font-size:13.5px"><b>About ${fmt(total)} total</b><span class="muted">goal about ${fmt(target)}</span></div>
@@ -431,12 +440,13 @@
   }
 
   function renderAdmin() {
-    const tabs = [['tour', 'Tour & river'], ['groups', 'Groups'], ['students', 'Students'], ['resources', 'Resources'], ['print', 'Print']];
+    const tabs = [['tour', 'Tour & river'], ['groups', 'Groups'], ['teams', 'Teams'], ['students', 'Students'], ['resources', 'Resources'], ['print', 'Print']];
     $app.innerHTML = `${topbar(`<nav>${tabs.map(([k, l]) => `<button data-tab="${k}" class="${state.tab === k ? 'on' : ''}">${l}</button>`).join('')}</nav>`, 'Guide')}<main id="view"></main>`;
     $app.querySelector('[data-act="logout"]').onclick = logout;
     $app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { location.hash = b.dataset.tab; }));
     const view = $app.querySelector('#view');
     if (state.tab === 'groups') return renderGroups(view);
+    if (state.tab === 'teams') return renderTeams(view);
     if (state.tab === 'students') return renderStudents(view);
     if (state.tab === 'print') return renderPrint(view);
     if (state.tab === 'resources') { view.innerHTML = '<div class="panel lib" style="padding:16px 20px;max-width:900px;margin:0 auto"></div>'; return resourcesLibrary(view.firstElementChild); }
@@ -622,7 +632,8 @@
     wrap.className = 'overlay';
     const paint = () => {
       wrap.innerHTML = `<div class="drawer" role="dialog" aria-label="${esc(st.name)}">
-        <header><h2>${esc(st.name)}</h2>
+        <header><h2>${esc(st.name)} ${teamBadge(teamOf(st.id))}</h2>
+          <button class="btn small" data-x="print" title="Print this student's script">🖨 Print</button>
           <select data-x="group" style="width:auto">${state.admin.groups.map((x) => `<option value="${esc(x.id)}"${x.id === st.group ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
           <button class="btn small" data-x="close">Close</button></header>
         <div class="body">
@@ -645,6 +656,7 @@
     const saveNote = debounce(async (note) => { await api('PUT', `/api/admin/students/${st.id}`, { note }); }, 600);
     wrap.addEventListener('click', async (e) => {
       if (e.target === wrap || e.target.dataset.x === 'close') close();
+      if (e.target.dataset.x === 'print') printScripts(studentRows(st.id), { title: `${st.name}'s script` });
       if (e.target.dataset.x === 'add') {
         Object.assign(st, await api('POST', `/api/admin/students/${st.id}/segments`, {}));
         dirty = true;
@@ -670,6 +682,79 @@
   }
 
   // ---------- groups ----------
+  // ---------- teams ----------
+  function renderTeams(view) {
+    view = freshView(view);
+    const T = state.admin.teams;
+    const kids = (tid) => state.admin.students
+      .filter((s) => (tid ? T.members[s.id] === tid : !T.teams.some((t) => t.id === T.members[s.id])))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const col = (team) => {
+      const list = kids(team ? team.id : null);
+      return `<section class="gcol" style="--gc:${esc(team ? team.color : '#8a8f9c')}" data-tid="${esc(team ? team.id : '')}">
+        <div class="gcol-head">
+          ${team ? `<div class="row"><input type="text" value="${esc(team.name)}" data-tf="name" aria-label="Team name">
+            <input type="color" value="${esc(team.color)}" data-tf="color" aria-label="Team color"></div>
+            <div class="target"><b>${list.length}</b>&nbsp;students<span style="flex:1"></span><button class="btn small ghost danger" data-act="delteam" title="Delete team">✕</button></div>`
+          : `<div class="row" style="font-weight:800;padding:4px 2px">No team yet</div><div class="target"><b>${list.length}</b>&nbsp;students</div>`}
+        </div>
+        <div class="slots" data-empty="Drag students here" data-tid="${esc(team ? team.id : '')}">${list.map((s) => {
+          const g = groupById(s.group);
+          return `<div class="kid" data-sid="${esc(s.id)}"><span class="dot" style="background:${esc(g.color)}" title="${esc(g.name)}"></span>${esc(s.name)}<small>${esc(g.name)}</small></div>`;
+        }).join('')}</div>
+      </section>`;
+    };
+    view.innerHTML = `
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+        <h2 style="font-size:18px">Teams</h2><span class="muted">Drag students onto a team. Rename a team or change its color right in its header. Students see their team and teammates on their page.</span>
+        <span style="flex:1"></span><button class="btn" data-act="addteam">+ New team</button>
+      </div>
+      <div class="group-cols">${T.teams.map(col).join('')}${col(null)}</div>`;
+
+    const saveTeamDefs = debounce(async () => {
+      try { state.admin.teams = await api('PUT', '/api/admin/teams', { teams: T.teams }); } catch (e) { toast(e.message); }
+    }, 500);
+    view.addEventListener('input', (e) => {
+      const f = e.target.dataset.tf;
+      const c = e.target.closest('[data-tid]');
+      if (!f || !c) return;
+      const team = T.teams.find((t) => t.id === c.dataset.tid);
+      team[f] = e.target.value;
+      if (f === 'color') c.style.setProperty('--gc', team.color);
+      saveTeamDefs();
+    });
+    view.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      if (btn.dataset.act === 'addteam') {
+        const palette = ['#2f7d32', '#b23a48', '#3557c4', '#9a6a00'];
+        T.teams.push({ id: '', name: `Team ${T.teams.length + 1}`, color: palette[T.teams.length % palette.length] });
+        try { state.admin.teams = await api('PUT', '/api/admin/teams', { teams: T.teams }); } catch (ex) { toast(ex.message); }
+        renderTeams(view);
+      }
+      if (btn.dataset.act === 'delteam') {
+        const team = T.teams.find((t) => t.id === btn.closest('[data-tid]').dataset.tid);
+        if (!confirm(`Delete "${team.name}"? Its students move to "No team yet".`)) return;
+        T.teams = T.teams.filter((t) => t !== team);
+        try { state.admin.teams = await api('PUT', '/api/admin/teams', { teams: T.teams }); } catch (ex) { toast(ex.message); }
+        renderTeams(view);
+      }
+    });
+    view.querySelectorAll('.slots[data-tid]').forEach((el) => Sortable.create(el, {
+      group: 'teams', animation: 150, forceFallback: true, fallbackTolerance: 4,
+      onAdd: async (evt) => {
+        const sid = evt.item.dataset.sid;
+        const tid = evt.to.dataset.tid || null;
+        try {
+          state.admin.teams = await api('PUT', `/api/admin/teams/members/${encodeURIComponent(sid)}`, { team: tid });
+          const st = state.admin.students.find((s) => s.id === sid);
+          toast(`${firstName(st.name)} → ${tid ? teamOf(sid).name : 'no team'}`);
+        } catch (ex) { toast(ex.message); }
+        renderTeams(view);
+      },
+    }));
+  }
+
   function renderGroups(view) {
     view = freshView(view);
     const ix = index();
@@ -787,7 +872,7 @@
           ${['all', 'red', 'yellow', 'green', 'none'].map((c) => `<button type="button" class="rate-filter${filter === c ? ' on' : ''}" data-rf="${c}">${c === 'all' ? `All ${all.length}` : `<span class="rdot ${c}"></span>${RATE_LABEL[c]} ${count(c)}`}</button>`).join('')}
         </div>
         <div class="table-wrap"><table class="students">
-          <thead><tr><th>Name</th><th>Progress</th><th>Group</th><th>Password</th><th>Stops</th><th>Time</th><th>Status</th><th>Last edit</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Progress</th><th>Team</th><th>Group</th><th>Password</th><th>Stops</th><th>Time</th><th>Status</th><th>Last edit</th><th></th></tr></thead>
           <tbody>${list.map((s) => {
             const t = s.segments.reduce((a, x) => a + secs(x.text), 0);
             const g = groupById(s.group);
@@ -795,6 +880,7 @@
               <td><b>${esc(s.name)}</b><div class="muted" style="font-size:12.5px">${esc(s.email || '')}</div></td>
               <td class="rate-cell"><div class="rate-btns" role="radiogroup" aria-label="Progress for ${esc(s.name)}">${['red', 'yellow', 'green'].map((c) => `<button type="button" class="rate ${c}${colorOf(s.id) === c ? ' on' : ''}" data-act="rate" data-c="${c}" role="radio" aria-checked="${colorOf(s.id) === c}" title="${RATE_LABEL[c]}"></button>`).join('')}</div>
                 <input type="text" class="rate-note" data-rnote maxlength="300" placeholder="Note…" value="${esc(ratings[s.id]?.note || '')}"></td>
+              <td style="white-space:nowrap"><span class="dot" style="background:${esc(teamOf(s.id)?.color || 'transparent')};${teamOf(s.id) ? '' : 'border:1.5px dashed var(--ink-3)'}"></span> <select data-team>${['', ...state.admin.teams.teams.map((t) => t.id)].map((tid) => `<option value="${esc(tid)}"${(teamOf(s.id)?.id || '') === tid ? ' selected' : ''}>${esc(tid ? state.admin.teams.teams.find((t) => t.id === tid).name : 'No team')}</option>`).join('')}</select></td>
               <td style="white-space:nowrap"><span class="dot" style="background:${esc(g.color)}"></span> <select data-sf="group">${state.admin.groups.map((x) => `<option value="${esc(x.id)}"${x.id === s.group ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></td>
               <td style="white-space:nowrap"><button type="button" class="pin pin-edit" data-act="setpw" title="Change password">${esc(s.pin)}</button> <button class="btn small ghost" data-act="reset" title="Reset to last name + 2026">↻</button></td>
               <td class="stops-cell">${stopPickButton(s)}</td>
@@ -852,6 +938,14 @@
       } catch (ex) { toast(`Import failed: ${ex.message}`); }
     });
     view.addEventListener('change', async (e) => {
+      if (e.target.matches('[data-team]')) {
+        const sid = e.target.closest('[data-sid]').dataset.sid;
+        try {
+          state.admin.teams = await api('PUT', `/api/admin/teams/members/${encodeURIComponent(sid)}`, { team: e.target.value || null });
+          toast('Team saved');
+        } catch (ex) { toast(ex.message); }
+        return renderStudents(view);
+      }
       const row = e.target.closest('[data-sid]');
       const f = e.target.dataset.sf;
       if (!row || !f) return;
@@ -1001,42 +1095,115 @@
   }
 
   // ---------- print ----------
+  // Rows for printing: { n, leg, st, seg } in tour order.
+  function tourRows(includeUnplaced) {
+    const ix = index();
+    const rows = [];
+    for (const leg of state.admin.legs) for (const id of state.admin.layout[leg.id]) rows.push({ n: ix.order.get(id).n, leg, ...ix.segs.get(id) });
+    if (includeUnplaced) for (const id of ix.unscheduled) rows.push({ n: null, leg: null, ...ix.segs.get(id) });
+    return rows;
+  }
+  function studentRows(sid) {
+    const ix = index();
+    const st = state.admin.students.find((s) => s.id === sid);
+    return st.segments
+      .map((seg) => { const o = ix.order.get(seg.id); return { n: o ? o.n : null, leg: o ? o.leg : null, st, seg }; })
+      .sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9));
+  }
+
+  // One document: optional cover with the run of show, then every stop on its own page.
+  function scriptsDocHTML(rows, { title, cover = true, total }) {
+    const date = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    const speak = rows.reduce((a, r) => a + secs(r.seg.text), 0);
+    const stopName = (r) => stopById(r.seg.stopId)?.name || r.seg.title || 'Stop';
+    const coverHTML = cover ? `<section class="p-cover">
+      <div class="p-kicker">Skyline Speakers · Chicago River architecture tour</div>
+      <h1>${esc(title)}</h1>
+      <p class="p-sub">${esc(date)} · ${rows.length} stop${rows.length === 1 ? '' : 's'} · about ${fmt(speak)} of speaking</p>
+      <table class="p-table"><thead><tr><th>#</th><th>Stop</th><th>Speaker</th><th>Team</th><th>Group</th><th>Time</th></tr></thead><tbody>
+      ${rows.map((r, i) => {
+        const legRow = r.leg !== rows[i - 1]?.leg ? `<tr class="p-leg"><td colspan="6">${esc(r.leg ? r.leg.name : 'Not on the tour yet')}</td></tr>` : '';
+        const tm = teamOf(r.st.id);
+        return `${legRow}<tr><td>${r.n ?? '–'}</td><td>${esc(stopName(r))}</td><td>${esc(r.st.name)}</td><td>${tm ? esc(tm.name) : ''}</td><td>${esc(groupById(r.st.group).name)}</td><td>${fmt(secs(r.seg.text))}</td></tr>`;
+      }).join('')}</tbody></table></section>` : '';
+    const pages = rows.map((r) => {
+      const stop = stopById(r.seg.stopId);
+      const tm = teamOf(r.st.id);
+      const g = groupById(r.st.group);
+      return `<section class="p-page">
+        <div class="p-top"><span>${r.n ? `Stop ${r.n}${total ? ` of ${total}` : ''}` : 'Not on the tour yet'}${r.leg ? ` · ${esc(r.leg.name)}` : ''}</span><span>Skyline Speakers</span></div>
+        <h2>${esc(stopName(r))}</h2>
+        <div class="p-meta"><b>${esc(r.st.name)}</b>${tm ? ` · <span class="p-team" style="--tc:${esc(tm.color)}">${esc(tm.name)}</span>` : ''} · ${esc(g.name)} · about ${fmt(secs(r.seg.text))} (goal ${fmt(g.targetSeconds)})${stop?.address ? ` · ${esc(stop.address)}` : ''}</div>
+        <div class="p-script">${r.seg.text ? esc(r.seg.text) : '<i>No script written yet.</i>'}</div>
+      </section>`;
+    }).join('');
+    return `<div class="p-doc">${coverHTML}${pages}</div>`;
+  }
+
+  // Print just the given document, without the app around it. "Save as PDF" in the
+  // print window makes the PDF.
+  function printScripts(rows, opts) {
+    if (!rows.length) return toast('Nothing to print yet.');
+    printHTML(scriptsDocHTML(rows, { total: tourRows(false).length, ...opts }));
+  }
+  function printHTML(html) {
+    let area = document.getElementById('print-area');
+    if (!area) { area = document.createElement('div'); area.id = 'print-area'; document.body.appendChild(area); }
+    area.innerHTML = html;
+    document.body.classList.add('print-isolate');
+    const done = () => { document.body.classList.remove('print-isolate'); area.innerHTML = ''; window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    setTimeout(() => window.print(), 50);
+  }
+
   function renderPrint(view) {
     view = freshView(view);
-    const ix = index();
     const mode = state.printMode || 'script';
-    const date = new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
-    let body = '';
+    const students = [...state.admin.students].sort((a, b) => a.name.localeCompare(b.name));
+    const cardsHTML = `<div class="p-doc"><section class="p-cards"><h1>Skyline Speakers · login cards</h1><p class="muted">Go to ${esc(location.origin)} · pick your name · type your password</p>
+      <div class="logincards">${students.map((s) => `<div class="logincard"><b>${esc(s.name)}</b><span class="muted" style="font-size:12px">${esc(location.host)}</span><div class="p">${esc(s.pin)}</div></div>`).join('')}</div></section></div>`;
+    const inc = !!state.printUnplaced;
+    const rows = tourRows(inc);
+    view.innerHTML = `
+      <div class="print-panel panel">
+        <div class="pp-main">
+          <h2>All scripts in tour order</h2>
+          <p class="muted">A cover page with the run of show, then each speaker's stop on its own page.</p>
+          <label class="pp-opt"><input type="checkbox" data-opt="unplaced" ${inc ? 'checked' : ''}> Also include stops that aren't on the tour yet</label>
+          <button class="btn primary big" data-act="printall">🖨 Print all scripts / Save as PDF</button>
+          <p class="pp-hint">In the print window, set <b>Destination</b> to <b>Save as PDF</b> to get one PDF file.</p>
+        </div>
+        <div class="pp-side">
+          <h2>One student's script</h2>
+          <p class="muted">Their stops in tour order, each on its own page.</p>
+          <select data-act="pickone"><option value="">Choose a student…</option>${students.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${s.segments.length} stop${s.segments.length === 1 ? '' : 's'})</option>`).join('')}</select>
+          <button class="btn" data-act="printone" disabled>🖨 Print this student</button>
+          <p class="pp-hint">You can also print from any student's <b>Scripts</b> panel.</p>
+          <hr>
+          <button class="btn small" data-act="cards">${mode === 'cards' ? 'Show script preview' : 'Login cards (passwords)'}</button>
+        </div>
+      </div>
+      <div class="preview-label muted">${mode === 'cards' ? 'Login cards' : `Preview · ${rows.length} stops`}</div>
+      <article class="print-doc preview">${mode === 'cards' ? cardsHTML
+        : scriptsDocHTML(rows, { title: 'Run of show and scripts', total: tourRows(false).length })}</article>`;
+    const pick = view.querySelector('[data-act="pickone"]');
+    const one = view.querySelector('[data-act="printone"]');
+    pick.onchange = () => { one.disabled = !pick.value; };
+    one.onclick = () => {
+      const st = state.admin.students.find((s) => s.id === pick.value);
+      printScripts(studentRows(st.id), { title: `${st.name}'s script` });
+    };
+    view.querySelector('[data-act="printall"]').onclick = () => printScripts(tourRows(!!state.printUnplaced), { title: 'Run of show and scripts' });
+    view.querySelector('[data-opt="unplaced"]').onchange = (e) => { state.printUnplaced = e.target.checked; renderPrint(view); };
+    view.querySelector('[data-act="cards"]').onclick = () => { state.printMode = mode === 'cards' ? 'script' : 'cards'; renderPrint(view); };
     if (mode === 'cards') {
-      const list = [...state.admin.students].sort((a, b) => a.name.localeCompare(b.name));
-      body = `<h1>Skyline Speakers · login cards</h1><p class="muted">Go to ${esc(location.origin)} · pick your name · type your password</p>
-        <div class="logincards">${list.map((s) => `<div class="logincard"><b>${esc(s.name)}</b><span class="muted" style="font-size:12px">${esc(location.host)}</span><div class="p">${esc(s.pin)}</div></div>`).join('')}</div>`;
-    } else {
-      const rows = [];
-      for (const leg of state.admin.legs) for (const id of state.admin.layout[leg.id]) rows.push({ leg, id, ...ix.segs.get(id) });
-      const total = rows.reduce((a, r) => a + secs(r.seg.text), 0);
-      body = `<h1>Skyline Speakers · Run of show</h1><p class="muted">${esc(date)} · ${rows.length} stops · about ${fmt(total)} of speaking</p>
-        <table><thead><tr><th>#</th><th>Stop</th><th>Speaker</th><th>Group</th><th>Time</th></tr></thead><tbody>
-        ${state.admin.legs.map((leg) => {
-          const r = rows.filter((x) => x.leg === leg);
-          if (!r.length) return '';
-          return `<tr><td colspan="5" style="background:var(--panel-2);font-weight:800">${esc(leg.name)}</td></tr>` + r.map((x) => `<tr><td>${ix.order.get(x.id).n}</td><td>${esc(stopById(x.seg.stopId)?.name || x.seg.title)}</td><td>${esc(x.st.name)}</td><td>${esc(groupById(x.st.group).name)}</td><td>${fmt(secs(x.seg.text))}</td></tr>`).join('');
-        }).join('')}</tbody></table>
-        ${state.admin.legs.map((leg) => {
-          const r = rows.filter((x) => x.leg === leg);
-          if (!r.length) return '';
-          return `<h2>${esc(leg.name)}</h2>` + r.map((x) => `<div class="stop"><h3><span>#${ix.order.get(x.id).n}</span>${esc(stopById(x.seg.stopId)?.name || x.seg.title)}<span class="muted" style="font-weight:500;font-size:14px">· ${esc(x.st.name)} · ${fmt(secs(x.seg.text))}</span></h3>
-            <div class="script">${esc(x.seg.text) || '<i class="muted">No script yet.</i>'}</div></div>`).join('');
-        }).join('')}
-        ${ix.unscheduled.length ? `<h2>Not on the tour yet</h2><p>${ix.unscheduled.map((id) => { const { st, seg } = ix.segs.get(id); return `${esc(st.name)}: ${esc(stopById(seg.stopId)?.name || seg.title)}`; }).join(' · ')}</p>` : ''}`;
+      const btn = document.createElement('button');
+      btn.className = 'btn primary small';
+      btn.style.marginLeft = '10px';
+      btn.textContent = '🖨 Print login cards';
+      btn.onclick = () => printHTML(cardsHTML);
+      view.querySelector('.preview-label').appendChild(btn);
     }
-    view.innerHTML = `<div class="print-controls">
-        <button class="btn ${mode === 'script' ? 'primary' : ''}" data-m="script">Full tour script</button>
-        <button class="btn ${mode === 'cards' ? 'primary' : ''}" data-m="cards">Login cards</button>
-        <button class="btn" data-act="print">🖨 Print</button></div>
-      <article class="print-doc">${body}</article>`;
-    view.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { state.printMode = b.dataset.m; renderPrint(view); }));
-    view.querySelector('[data-act="print"]').onclick = () => window.print();
   }
 
   boot();
