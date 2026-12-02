@@ -69,7 +69,9 @@
   async function boot() {
     try {
       state.me = await api('GET', '/api/me');
-    } catch {
+    } catch (e) {
+      // No connection (e.g. on the boat): reopen a tour run saved on this device.
+      if (e instanceof TypeError && window.SSRun && window.SSRun.hasLocalRun()) return window.SSRun.renderOffline($app);
       state.me = null;
     }
     route();
@@ -440,7 +442,11 @@
   }
 
   function renderAdmin() {
-    const tabs = [['tour', 'Tour & river'], ['groups', 'Groups'], ['teams', 'Teams'], ['students', 'Students'], ['resources', 'Resources'], ['print', 'Print']];
+    if ('serviceWorker' in navigator && !renderAdmin.sw) {
+      renderAdmin.sw = true;
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    const tabs = [['tour', 'Tour & river'], ['groups', 'Groups'], ['teams', 'Teams'], ['students', 'Students'], ['resources', 'Resources'], ['print', 'Print'], ['run', '▶ Run tour']];
     $app.innerHTML = `${topbar(`<nav>${tabs.map(([k, l]) => `<button data-tab="${k}" class="${state.tab === k ? 'on' : ''}">${l}</button>`).join('')}</nav>`, 'Guide')}<main id="view"></main>`;
     $app.querySelector('[data-act="logout"]').onclick = logout;
     $app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { location.hash = b.dataset.tab; }));
@@ -449,6 +455,7 @@
     if (state.tab === 'teams') return renderTeams(view);
     if (state.tab === 'students') return renderStudents(view);
     if (state.tab === 'print') return renderPrint(view);
+    if (state.tab === 'run') return window.SSRun.render(freshView(view));
     if (state.tab === 'resources') { view.innerHTML = '<div class="panel lib" style="padding:16px 20px;max-width:900px;margin:0 auto"></div>'; return resourcesLibrary(view.firstElementChild); }
     return renderTour(view);
   }
@@ -1205,6 +1212,12 @@
       view.querySelector('.preview-label').appendChild(btn);
     }
   }
+
+  // Shared helpers for the Run Tour module (public/run.js).
+  window.SS = {
+    api, esc, fmt, secs, toast, debounce, firstName, state, index, stopById, groupById, teamOf, printHTML, loadAdmin,
+    logout, topbar, LOGO,
+  };
 
   boot();
 })();

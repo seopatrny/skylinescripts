@@ -270,6 +270,45 @@ app.get('/api/admin/state', needAdmin, wrap(async (req, res) => {
   res.json({ groups, legs, layout, customStops, stops: stopsOf(req.config), students, ratings, teams, storage: store.kind });
 }));
 
+// ---------- tour runs (Run Tour mode) ----------
+// Each run is its own record ("run:<id>"); "runs" is a small index for the list.
+const cleanRun = (r) => JSON.parse(JSON.stringify(r, (k, v) => (typeof v === 'string' ? v.slice(0, 4000) : v)));
+const runSummary = (r) => ({
+  id: r.id, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt,
+  tourStart: r.tourStart || null, tourEnd: r.tourEnd || null,
+  speakers: (r.items || []).length, done: (r.items || []).filter((i) => i.status === 'done').length,
+});
+
+app.get('/api/admin/runs', needAdmin, wrap(async (req, res) => {
+  res.json((await store.get('runs')) || []);
+}));
+
+app.get('/api/admin/runs/:id', needAdmin, wrap(async (req, res) => {
+  const run = await store.get(`run:${req.params.id}`);
+  if (!run) return res.status(404).json({ error: 'Run not found.' });
+  res.json(run);
+}));
+
+app.put('/api/admin/runs/:id', needAdmin, wrap(async (req, res) => {
+  const id = String(req.params.id);
+  const body = req.body || {};
+  if (!/^[a-z0-9-]{4,60}$/i.test(id) || body.id !== id || !Array.isArray(body.items)) return res.status(400).json({ error: 'That is not a tour run.' });
+  if (JSON.stringify(body).length > 400000) return res.status(413).json({ error: 'This run is too large to save.' });
+  const run = cleanRun({ ...body, savedAt: new Date().toISOString() });
+  await store.set(`run:${id}`, run);
+  const list = ((await store.get('runs')) || []).filter((r) => r.id !== id);
+  list.unshift(runSummary(run));
+  list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  await store.set('runs', list.slice(0, 200));
+  res.json({ ok: true, savedAt: run.savedAt });
+}));
+
+app.delete('/api/admin/runs/:id', needAdmin, wrap(async (req, res) => {
+  await store.del(`run:${req.params.id}`);
+  await store.set('runs', ((await store.get('runs')) || []).filter((r) => r.id !== req.params.id));
+  res.json({ ok: true });
+}));
+
 // Rename / recolor / add / remove teams.
 app.put('/api/admin/teams', needAdmin, wrap(async (req, res) => {
   const seen = new Set();
