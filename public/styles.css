@@ -384,12 +384,33 @@ table.students .pin { font-family: ui-monospace, Menlo, monospace; font-weight: 
 .pp-main { padding: 20px 22px; border-right: 1px solid var(--line); display: grid; gap: 10px; align-content: start; justify-items: start; }
 .pp-side { padding: 20px 22px; display: grid; gap: 10px; align-content: start; justify-items: start; }
 .pp-side select { max-width: 340px; }
-.pp-side hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+.pp-side hr, .pp-main hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .pp-opt { font-size: 14px; display: flex; gap: 8px; align-items: center; }
 .pp-hint { font-size: 13px; color: var(--ink-3); margin: 0; }
 .btn.big { padding: 12px 20px; font-size: 16px; }
 .preview-label { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; margin: 6px 0 8px; display: flex; align-items: center; }
 #print-area { display: none; }
+
+/* labeled printable maps */
+.printmap { width: 100%; height: auto; display: block; margin: 8px 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+.printmap .land { fill: #ece9e1; }
+.printmap .lake { fill: #bfe3f2; }
+.printmap .street { stroke: #d2ccbd; stroke-width: calc(var(--s) * 1.4); }
+.printmap .street-label { fill: #8d8673; font-size: calc(var(--s) * 10.5px); font-weight: 600; }
+.printmap .area-label { fill: #8d8673; font-size: calc(var(--s) * 11.5px); font-weight: 800; letter-spacing: calc(var(--s) * 2px); opacity: .7; }
+.printmap .water { fill: none; stroke: #3aa7d8; stroke-width: 9; stroke-linejoin: round; stroke-linecap: round; }
+.printmap .canal { stroke-width: 4.5; }
+.printmap .pm-frame { fill: none; stroke: #9aa3b5; stroke-width: calc(var(--s) * 1); }
+.printmap .pm-lead { stroke: #140a6b; stroke-width: calc(var(--s) * 0.9); opacity: .65; }
+.printmap .pm-pin { stroke: #fff; stroke-width: calc(var(--s) * 1.2); }
+.printmap .pm-pinnum { fill: #fff; font-weight: 800; }
+.printmap .pm-l { fill: #111; font-weight: 700; }
+.printmap .pm-num { font-weight: 900; }
+.printmap .pm-s { fill: #555; }
+.pm-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: #333; }
+.pm-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.pm-legend i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+.preview-label .rate-filter { text-transform: none; letter-spacing: 0; margin-left: 6px; }
 
 /* the printed document (also used for the on-screen preview) */
 .p-doc { color: #111; }
@@ -423,6 +444,8 @@ table.students .pin { font-family: ui-monospace, Menlo, monospace; font-weight: 
   #print-area .p-cover + .p-page, #print-area .p-page:first-child { break-before: page; }
   #print-area .p-page:first-child { break-before: auto; }
   #print-area .p-table tr { break-inside: avoid; }
+  #print-area .p-mappage { break-inside: avoid; }
+  #print-area .p-mappage .printmap { max-height: 8.3in; }
   #print-area * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 @media (max-width: 800px) {

@@ -1119,7 +1119,7 @@
   }
 
   // One document: optional cover with the run of show, then every stop on its own page.
-  function scriptsDocHTML(rows, { title, cover = true, total }) {
+  function scriptsDocHTML(rows, { title, cover = true, total, pages: withPages = true }) {
     const date = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
     const speak = rows.reduce((a, r) => a + secs(r.seg.text), 0);
     const stopName = (r) => stopById(r.seg.stopId)?.name || r.seg.title || 'Stop';
@@ -1144,7 +1144,28 @@
         <div class="p-script">${r.seg.text ? esc(r.seg.text) : '<i>No script written yet.</i>'}</div>
       </section>`;
     }).join('');
-    return `<div class="p-doc">${coverHTML}${pages}</div>`;
+    return `<div class="p-doc">${coverHTML}${withPages ? pages : ''}</div>`;
+  }
+
+  // Run of show on page 1, then labeled maps: Main Branch, and North & South Branches.
+  function mapsDocHTML() {
+    const rows = tourRows(false);
+    const pinsFor = (branches) => rows
+      .map((r) => ({ r, stop: stopById(r.seg.stopId) }))
+      .filter(({ stop }) => stop && stop.lat != null && branches.includes(stop.branch || 'main'))
+      .map(({ r, stop }) => ({ lat: stop.lat, lon: stop.lon, num: r.n, color: groupById(r.st.group).color, title: stop.short || stop.name, sub: r.st.name }));
+    const legend = `<div class="pm-legend">${state.admin.groups.filter((g) => rows.some((r) => r.st.group === g.id)).map((g) => `<span><i style="background:${esc(g.color)}"></i>${esc(g.name)}</span>`).join('')}
+      <span class="muted">Numbers match the run of show.</span></div>`;
+    const noMap = rows.filter((r) => { const st = stopById(r.seg.stopId); return !st || st.lat == null; });
+    const mapPage = (label, sub, region, branches) => `<section class="p-page p-mappage">
+      <div class="p-top"><span>${esc(label)}</span><span>Skyline Speakers</span></div>
+      <h2>${esc(label)}</h2><div class="p-meta">${esc(sub)}</div>
+      ${RiverMap.printMap(region, pinsFor(branches))}${legend}</section>`;
+    return scriptsDocHTML(rows, { title: 'Run of show', pages: false, total: rows.length }).replace(/<\/div>$/, '')
+      + mapPage('Main Branch', 'From the lake (right) to Wolf Point (left), where the river splits.', 'main', ['main'])
+      + mapPage('North & South Branches', 'North Branch up to Goose Island; South Branch down to Chinatown. Wolf Point is where they meet the Main Branch.', 'branches', ['north', 'south'])
+      + (noMap.length ? `<p class="p-meta">Not shown on a map (no building picked): ${noMap.map((r) => `#${r.n} ${esc(r.st.name)}`).join(', ')}</p>` : '')
+      + '</div>';
   }
 
   // Print just the given document, without the app around it. "Save as PDF" in the
@@ -1179,6 +1200,10 @@
           <label class="pp-opt"><input type="checkbox" data-opt="unplaced" ${inc ? 'checked' : ''}> Also include stops that aren't on the tour yet</label>
           <button class="btn primary big" data-act="printall">🖨 Print all scripts / Save as PDF</button>
           <p class="pp-hint">In the print window, set <b>Destination</b> to <b>Save as PDF</b> to get one PDF file.</p>
+          <hr>
+          <h2>Run of show &amp; maps</h2>
+          <p class="muted">The run of show, then labeled maps of the Main Branch and the North &amp; South Branches with every stop numbered.</p>
+          <button class="btn primary" data-act="printmaps">🖨 Print run of show + maps</button>
         </div>
         <div class="pp-side">
           <h2>One student's script</h2>
@@ -1187,11 +1212,14 @@
           <button class="btn" data-act="printone" disabled>🖨 Print this student</button>
           <p class="pp-hint">You can also print from any student's <b>Scripts</b> panel.</p>
           <hr>
-          <button class="btn small" data-act="cards">${mode === 'cards' ? 'Show script preview' : 'Login cards (passwords)'}</button>
+          <h2>Login cards</h2>
+          <button class="btn" data-act="printcards">🖨 Print login cards</button>
         </div>
       </div>
-      <div class="preview-label muted">${mode === 'cards' ? 'Login cards' : `Preview · ${rows.length} stops`}</div>
+      <div class="preview-label muted">Preview:
+        ${[['script', 'All scripts'], ['maps', 'Run of show + maps'], ['cards', 'Login cards']].map(([k, l]) => `<button class="rate-filter${mode === k ? ' on' : ''}" data-pm="${k}">${l}</button>`).join('')}</div>
       <article class="print-doc preview">${mode === 'cards' ? cardsHTML
+        : mode === 'maps' ? mapsDocHTML()
         : scriptsDocHTML(rows, { title: 'Run of show and scripts', total: tourRows(false).length })}</article>`;
     const pick = view.querySelector('[data-act="pickone"]');
     const one = view.querySelector('[data-act="printone"]');
@@ -1202,15 +1230,9 @@
     };
     view.querySelector('[data-act="printall"]').onclick = () => printScripts(tourRows(!!state.printUnplaced), { title: 'Run of show and scripts' });
     view.querySelector('[data-opt="unplaced"]').onchange = (e) => { state.printUnplaced = e.target.checked; renderPrint(view); };
-    view.querySelector('[data-act="cards"]').onclick = () => { state.printMode = mode === 'cards' ? 'script' : 'cards'; renderPrint(view); };
-    if (mode === 'cards') {
-      const btn = document.createElement('button');
-      btn.className = 'btn primary small';
-      btn.style.marginLeft = '10px';
-      btn.textContent = '🖨 Print login cards';
-      btn.onclick = () => printHTML(cardsHTML);
-      view.querySelector('.preview-label').appendChild(btn);
-    }
+    view.querySelectorAll('[data-pm]').forEach((b) => (b.onclick = () => { state.printMode = b.dataset.pm; renderPrint(view); }));
+    view.querySelector('[data-act="printmaps"]').onclick = () => printHTML(mapsDocHTML());
+    view.querySelector('[data-act="printcards"]').onclick = () => printHTML(cardsHTML);
   }
 
   // Shared helpers for the Run Tour module (public/run.js).

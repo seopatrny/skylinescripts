@@ -213,5 +213,127 @@
     };
   }
 
-  window.RiverMap = { create };
+  // ---------- static, labeled maps for printing ----------
+  // region: 'main' (Main Branch, labels above/below) or 'branches' (North & South
+  // Branch, labels in side columns). pins: [{ lat, lon, num, color, title, sub }].
+  const REGIONS = {
+    main: { north: 41.8945, south: 41.8835, west: -87.6405, east: -87.6085, font: 6.2, layout: 'rows' },
+    branches: { north: 41.9125, south: 41.8530, west: -87.6640, east: -87.6290, font: 12, layout: 'cols' },
+  };
+  const escS = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const textW = (t, f) => String(t).length * f * 0.56;
+  let printSeq = 0;
+  // x of a river polyline at a given y (for deciding which bank a stop is on).
+  function riverXAt(line, y) {
+    const pts2 = line.map(([a, b]) => xy(a, b));
+    for (let i = 1; i < pts2.length; i++) {
+      const [ax, ay] = pts2[i - 1]; const [bx, by] = pts2[i];
+      if ((y >= ay && y <= by) || (y >= by && y <= ay)) return ax + ((bx - ax) * (y - ay)) / ((by - ay) || 1);
+    }
+    return null;
+  }
+
+  function printMap(region, pins) {
+    const R = REGIONS[region];
+    const [x0, y0] = xy(R.north, R.west);
+    const [x1, y1] = xy(R.south, R.east);
+    const w = x1 - x0;
+    const h = y1 - y0;
+    const f = R.font;
+    const lineH = f * 1.25;
+    const r = f * 0.95; // pin radius
+    const P = pins.map((p) => {
+      const [x, y] = xy(p.lat, p.lon);
+      return { ...p, x, y };
+    }).filter((p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1);
+    // Same-spot pins get nudged apart so every number shows.
+    const seen = new Map();
+    for (const p of P) {
+      const k = `${Math.round(p.x / (r * 1.5))}:${Math.round(p.y / (r * 1.5))}`;
+      const n = seen.get(k) || 0;
+      seen.set(k, n + 1);
+      if (n) { p.x += Math.cos(n * 2.1) * r * 2.1; p.y += Math.sin(n * 2.1) * r * 2.1; }
+    }
+    const labelW = (p) => Math.max(textW(`${p.num}  ${p.title}`, f) + f * 0.4, textW(p.sub, f * 0.85));
+    const out = [];
+    let vb;
+
+    if (R.layout === 'cols') {
+      const gutter = 175;
+      vb = [x0 - gutter, y0 - 10, w + gutter * 2, h + 20];
+      // West-bank stops get labels on the left, east-bank stops on the right.
+      const [, junctionY] = xy(41.8868, -87.6380);
+      const sideOf = (p) => {
+        const rx = riverXAt(p.y < junctionY ? NORTH : SOUTH, p.y);
+        return rx == null ? (p.x < x0 + w / 2 ? 'left' : 'right') : p.x < rx ? 'left' : 'right';
+      };
+      for (const p of P) p.side = sideOf(p);
+      // Keep the two columns roughly even when one bank is much busier.
+      const counts = () => ({ left: P.filter((p) => p.side === 'left').length, right: P.filter((p) => p.side === 'right').length });
+      for (let guard = 0; guard < P.length; guard++) {
+        const c = counts();
+        const heavy = c.left > c.right + 4 ? 'left' : c.right > c.left + 4 ? 'right' : null;
+        if (!heavy) break;
+        const movable = P.filter((p) => p.side === heavy).sort((a, b) => (heavy === 'left' ? b.x - a.x : a.x - b.x))[0];
+        movable.side = heavy === 'left' ? 'right' : 'left';
+      }
+      for (const side of ['left', 'right']) {
+        const list = P.filter((p) => p.side === side).sort((a, b) => a.y - b.y);
+        const step = lineH * 2 + 4;
+        let yPos = list.map((p) => p.y);
+        for (let i = 1; i < yPos.length; i++) yPos[i] = Math.max(yPos[i], yPos[i - 1] + step);
+        const over = yPos.length ? yPos[yPos.length - 1] - (y1 - step * 0.6) : 0;
+        if (over > 0) yPos = yPos.map((v) => v - over);
+        for (let i = 1; i < yPos.length; i++) yPos[i] = Math.max(yPos[i], yPos[i - 1] + step);
+        list.forEach((p, i) => {
+          const ly = Math.max(y0 + lineH, yPos[i]);
+          const lx = side === 'left' ? x0 - 8 : x1 + 8;
+          const anchor = side === 'left' ? 'end' : 'start';
+          out.push(`<line class="pm-lead" x1="${p.x}" y1="${p.y}" x2="${lx}" y2="${ly - lineH * 0.35}"/>`);
+          out.push(`<text class="pm-l" x="${lx + (side === 'left' ? -3 : 3)}" y="${ly}" text-anchor="${anchor}" font-size="${f}"><tspan class="pm-num" fill="${escS(p.color)}">${escS(p.num)}</tspan> ${escS(p.title)}</text>`);
+          out.push(`<text class="pm-s" x="${lx + (side === 'left' ? -3 : 3)}" y="${ly + lineH}" text-anchor="${anchor}" font-size="${f * 0.85}">${escS(p.sub)}</text>`);
+        });
+      }
+    } else {
+      // Rows above (north bank) and below (south bank), up to three tiers each.
+      const band = lineH * 2 + 3;
+      const tiers = 3;
+      vb = [x0 - 4, y0 - band * tiers - 8, w + 8, h + band * tiers * 2 + 16];
+      const riverY = (x) => { // y of the river at x, from the polyline
+        const pts2 = MAIN.map(([a, b]) => xy(a, b));
+        for (let i = 1; i < pts2.length; i++) {
+          const [ax, ay] = pts2[i]; const [bx, by] = pts2[i - 1];
+          if ((x >= ax && x <= bx) || (x >= bx && x <= ax)) return ay + ((by - ay) * (x - ax)) / ((bx - ax) || 1);
+        }
+        return pts2[pts2.length - 1][1];
+      };
+      for (const side of ['top', 'bottom']) {
+        const list = P.filter((p) => (side === 'top' ? p.y < riverY(p.x) : p.y >= riverY(p.x))).sort((a, b) => a.x - b.x);
+        const ends = Array(tiers).fill(-Infinity);
+        for (const p of list) {
+          const lw = labelW(p);
+          let want = Math.min(Math.max(p.x - lw / 2, x0), x1 - lw);
+          let tier = ends.findIndex((e) => e + 6 <= want);
+          if (tier < 0) { tier = ends.indexOf(Math.min(...ends)); want = Math.min(ends[tier] + 6, x1 - lw); }
+          ends[tier] = want + lw;
+          const ly = side === 'top' ? y0 - 6 - band * tier - lineH : y1 + 6 + band * tier + lineH;
+          const lead = side === 'top' ? ly + lineH * 0.9 : ly - lineH * 0.95;
+          out.push(`<line class="pm-lead" x1="${p.x}" y1="${p.y}" x2="${Math.min(Math.max(p.x, want), want + lw)}" y2="${lead}"/>`);
+          out.push(`<text class="pm-l" x="${want}" y="${ly}" font-size="${f}"><tspan class="pm-num" fill="${escS(p.color)}">${escS(p.num)}</tspan> ${escS(p.title)}</text>`);
+          out.push(`<text class="pm-s" x="${want}" y="${ly + lineH * 0.95}" font-size="${f * 0.85}">${escS(p.sub)}</text>`);
+        }
+      }
+    }
+    const pinsSvg = P.map((p) => `<g transform="translate(${p.x.toFixed(1)},${p.y.toFixed(1)})"><circle r="${r}" fill="${escS(p.color)}" class="pm-pin"/><text text-anchor="middle" dy="${r * 0.38}" font-size="${r * 1.05}" class="pm-pinnum">${escS(p.num)}</text></g>`).join('');
+    const clip = `pm-clip-${region}-${++printSeq}`;
+    const scaleVar = (w / 730).toFixed(3); // keeps street/area labels proportionate
+    return `<svg class="printmap" viewBox="${vb.join(' ')}" style="--s:${scaleVar}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map of tour stops">
+      <defs><clipPath id="${clip}"><rect x="${x0}" y="${y0}" width="${w}" height="${h}"/></clipPath></defs>
+      <g clip-path="url(#${clip})">${baseSvg()}</g>
+      <rect class="pm-frame" x="${x0}" y="${y0}" width="${w}" height="${h}"/>
+      ${out.join('')}${pinsSvg}
+    </svg>`;
+  }
+
+  window.RiverMap = { create, printMap };
 })();
