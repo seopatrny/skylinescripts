@@ -51,6 +51,22 @@
   // ---------- run model ----------
   const liveItem = () => run.items.find((i) => i.status === 'live');
   const openTransition = () => run.transitions.find((t) => !t.end);
+  // Free agents: unscheduled students who fill transition time. Only when and how long.
+  const freeAgents = () => (run.freeAgents ||= []);
+  const openFreeAgent = () => freeAgents().find((f) => !f.end);
+  function stopFreeAgent() {
+    const f = openFreeAgent();
+    if (!f) return;
+    f.end = now();
+    logEvent('free-agent', `Free agent spoke ${clock(secsBetween(f.start, f.end))}`);
+  }
+  function toggleFreeAgent() {
+    if (openFreeAgent()) return stopFreeAgent();
+    ensureTourStarted();
+    freeAgents().push({ start: now(), end: null });
+    logEvent('free-agent', 'Free agent started');
+    buzz(40);
+  }
   const itemById = (id) => run.items.find((i) => i.id === id);
   const speakSecs = (i) => (i.start ? secsBetween(i.start, i.end) : 0);
   const nextPending = (fromId) => {
@@ -81,6 +97,7 @@
   function startSpeaker(item) {
     if (item.status === 'done' && !confirm(`${item.name} already has a time (${clock(speakSecs(item))}). Start their timing over?`)) return;
     ensureTourStarted();
+    stopFreeAgent();
     const t = openTransition();
     if (t) { t.end = now(); t.before = item.id; } // credit the gap to whoever actually spoke next
     const live = liveItem();
@@ -133,6 +150,7 @@
     const live = liveItem();
     if (live) stopSpeaker(live, { noTransition: true });
     endTransition();
+    stopFreeAgent();
     run.tourEnd = now();
     logEvent('tour', 'Tour ended');
   }
@@ -197,6 +215,7 @@
     const short = !isDirty() ? '✓ Synced' : /offline/i.test(msg) ? 'Offline · saved' : /log in/i.test(msg) ? 'Log in to sync' : /error/i.test(msg) ? 'Retrying…' : 'Saving…';
     el.textContent = isMobile() ? short : msg;
     el.title = msg;
+    root.querySelectorAll('[data-sync-text]').forEach((t) => { t.textContent = msg; t.className = `rt-sync-text ${isDirty() ? 'pending' : 'ok'}`; });
     el.className = `rt-sync ${isDirty() ? 'pending' : 'ok'}`;
   }
 
@@ -205,7 +224,8 @@
     const trans = run.transitions.reduce((a, t) => a + secsBetween(t.start, t.end), 0);
     const tour = run.tourStart ? secsBetween(run.tourStart, run.tourEnd) : 0;
     const count = (st) => run.items.filter((i) => i.status === st).length;
-    return { speaking, trans, tour, other: Math.max(0, tour - speaking - trans), done: count('done'), absent: count('absent'), skipped: count('skipped') };
+    const fa = freeAgents().reduce((a, f) => a + secsBetween(f.start, f.end), 0);
+    return { speaking, trans, tour, fa, faCount: freeAgents().length, other: Math.max(0, tour - speaking - trans), done: count('done'), absent: count('absent'), skipped: count('skipped') };
   }
 
   function draw() {
@@ -232,9 +252,11 @@
         <div class="rt-head">
           <input class="rt-name" data-f="name" value="${esc(run.name)}" aria-label="Run name">
           <div class="rt-clock"><span>Tour clock</span><b data-clock="tour">${clock(t.tour, true)}</b></div>
-          ${!run.tourStart ? '<button class="btn primary rt-big" data-a="start-tour">▶ Start tour</button>'
-            : !run.tourEnd ? '<button class="btn rt-big danger-solid" data-a="end-tour">■ End tour</button>'
+          ${!run.tourStart ? '<button class="btn primary rt-big" data-a="start-tour">▶ Start<span class="rt-w"> tour</span></button>'
+            : !run.tourEnd ? '<button class="btn rt-big danger-solid" data-a="end-tour">■ End<span class="rt-w"> tour</span></button>'
             : '<button class="btn" data-a="reopen">Reopen tour</button>'}
+          ${(() => { const fa = openFreeAgent(); return `<button class="btn rt-fa ${fa ? 'live' : ''}" data-a="fa" ${run.tourEnd ? 'disabled' : ''} title="Time a free agent (unscheduled speaker) · F">
+            ${fa ? '■' : '🎤'} <span class="rt-fa-l">Free agent</span>${fa ? ` <b data-clock="fa">${clock(secsBetween(fa.start))}</b>` : ''}<kbd>F</kbd></button>`; })()}
           <span class="rt-sync" data-sync></span>
           <span class="rt-spacer"></span>
           <button class="btn small rt-desk" data-a="report">🖨 Report</button>
@@ -276,6 +298,7 @@
               <ol class="rt-events">${[...run.events].reverse().map((e) => `<li><span class="rt-ev-t">${run.tourStart && e.t >= run.tourStart ? clock(secsBetween(run.tourStart, e.t), true) : timeOfDay(e.t)}</span>
                 <span>${esc(e.type === 'note' ? e.text : e.text || e.type)}</span><button class="rt-x" data-del-ev="${esc(e.id)}" aria-label="Delete">×</button></li>`).join('') || '<li class="muted">Flow events will appear here with the tour time.</li>'}</ol>
               <div class="rt-mob rt-run-opts">
+                <span data-sync-text></span>
                 <input type="text" class="rt-name-m" data-f="name" value="${esc(run.name)}" aria-label="Run name">
                 <button class="btn" data-a="report">🖨 Report</button>
                 ${offline ? '' : '<button class="btn" data-a="runs">All runs</button>'}
@@ -290,6 +313,7 @@
               <div><span>Speaking</span><b data-clock="speaking">${clock(t.speaking)}</b></div>
               <div><span>Transitions</span><b data-clock="transitions">${clock(t.trans)}</b></div>
               <div><span>Other time</span><b data-clock="other">${clock(t.other)}</b></div>
+              <div><span>Free agents${t.faCount ? ` (${t.faCount})` : ''}</span><b data-clock="fatotal">${clock(t.fa)}</b></div>
             </div>
             <ol class="rt-items">${run.items.map((i) => {
               const s = speakSecs(i);
@@ -303,7 +327,7 @@
                 <span class="rt-grip rt-mob" aria-label="Drag to reorder">≡</span>
               </li>`;
             }).join('')}</ol>
-            <p class="rt-keys muted"><span class="rt-desk">Drag to change the order · click a speaker to pick them · <kbd>Space</kbd> start/stop · <kbd>T</kbd> transition · <kbd>↑</kbd><kbd>↓</kbd> choose speaker</span><span class="rt-mob">Tap a speaker for options · drag ≡ to reorder</span></p>
+            <p class="rt-keys muted"><span class="rt-desk">Drag to change the order · click a speaker to pick them · <kbd>Space</kbd> start/stop · <kbd>T</kbd> transition · <kbd>F</kbd> free agent · <kbd>↑</kbd><kbd>↓</kbd> choose speaker</span><span class="rt-mob">Tap a speaker for options · drag ≡ to reorder</span></p>
           </section>
         </div>
 
@@ -351,6 +375,9 @@
     set('other', clock(t.other));
     const open = openTransition();
     set('trans', open ? clock(secsBetween(open.start)) : '–');
+    const fa = openFreeAgent();
+    if (fa) set('fa', clock(secsBetween(fa.start)));
+    set('fatotal', clock(t.fa));
     if (cur) {
       const s = speakSecs(cur);
       set('speaker', clock(s));
@@ -398,6 +425,7 @@
         case 'reset': return cur && act(() => markItem(cur, 'pending'));
         case 'later': return cur && act(() => moveLater(cur));
         case 'trans': return act(toggleTransition);
+        case 'fa': return act(toggleFreeAgent);
         case 'more': return cur && openSheet(cur);
         case 'ev-note': {
           const text = prompt('What happened?');
@@ -507,6 +535,7 @@
       return act(() => (cur.status === 'live' ? stopSpeaker(cur) : startSpeaker(cur)));
     }
     if (e.key === 't' || e.key === 'T') { e.preventDefault(); if (!run.tourEnd) act(toggleTransition); }
+    if (e.key === 'f' || e.key === 'F') { e.preventDefault(); if (!run.tourEnd) act(toggleFreeAgent); }
     if (e.key === 'n' || e.key === 'N') { e.preventDefault(); const ta = root.querySelector('[data-note]'); if (ta) ta.focus(); }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -537,6 +566,8 @@
     const tour = R.tourStart ? secsBetween(R.tourStart, R.tourEnd) : 0;
     const speaking = R.items.reduce((a, i) => a + sp(i), 0);
     const trans = R.transitions.reduce((a, t) => a + secsBetween(t.start, t.end), 0);
+    const FA = R.freeAgents || [];
+    const faTotal = FA.reduce((a, f) => a + secsBetween(f.start, f.end), 0);
     const goalTotal = R.items.filter((i) => i.status === 'done').reduce((a, i) => a + i.goal, 0);
     const name = (id) => (R.items.find((i) => i.id === id) || {}).name || '';
     const date = new Date(R.tourStart || R.createdAt).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
@@ -560,12 +591,14 @@
           <tr><td>Total tour time</td><td><b>${clock(tour, true)}</b></td></tr>
           <tr><td>Speaking</td><td><b>${clock(speaking, true)}</b> (goal for those who spoke ${clock(goalTotal, true)})</td></tr>
           <tr><td>Transitions / dead space</td><td><b>${clock(trans, true)}</b> across ${R.transitions.length}</td></tr>
+          <tr><td>Free agents</td><td><b>${clock(faTotal, true)}</b> across ${FA.length} (during transitions; not taken out of other totals)</td></tr>
           <tr><td>Other time</td><td><b>${clock(Math.max(0, tour - speaking - trans), true)}</b></td></tr>
           <tr><td>Speakers</td><td>${R.items.filter((i) => i.status === 'done').length} spoke · ${R.items.filter((i) => i.status === 'absent').length} absent · ${R.items.filter((i) => i.status === 'skipped').length} skipped · ${R.items.filter((i) => i.status === 'pending').length} not reached</td></tr>
         </tbody></table>
         <h2 class="p-h">Speakers</h2>
         <table class="p-table"><thead><tr><th>#</th><th>Speaker</th><th>Stop</th><th>Goal</th><th>Actual</th><th>+/−</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
         ${transRows ? `<h2 class="p-h">Transitions</h2><table class="p-table"><thead><tr><th>Tour time</th><th>After</th><th>Before</th><th>Length</th></tr></thead><tbody>${transRows}</tbody></table>` : ''}
+        ${FA.length ? `<h2 class="p-h">Free agents</h2><table class="p-table"><thead><tr><th>#</th><th>Tour time</th><th>Clock time</th><th>Length</th></tr></thead><tbody>${FA.map((f, k) => `<tr><td>${k + 1}</td><td>${tclock(f.start)}</td><td>${timeOfDay(f.start)}</td><td>${f.end ? clock(secsBetween(f.start, f.end)) : 'not stopped'}</td></tr>`).join('')}</tbody></table>` : ''}
         ${notes.length ? `<h2 class="p-h">Notes on speakers</h2>${notes.map((i) => `<p class="rt-rnote"><b>${esc(i.name)}</b> · ${esc(i.stop)}<br>${esc(i.note).replace(/\n/g, '<br>')}</p>`).join('')}` : ''}
         ${R.events.length ? `<h2 class="p-h">Flow log</h2><table class="p-table"><tbody>${R.events.map((e) => `<tr><td style="width:90px">${tclock(e.t)}</td><td>${esc(e.text || e.type)}</td></tr>`).join('')}</tbody></table>` : ''}
       </section></div>`;
