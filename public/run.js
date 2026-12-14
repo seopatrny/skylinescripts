@@ -13,6 +13,11 @@
   let syncTimer = null;
   let syncing = false;
   let syncMsg = '';
+  let tab = 'now'; // phone layout: which pane is showing (now / order / log)
+  let wakeLock = null;
+  const buzzed = new Set();
+  const isMobile = () => window.matchMedia('(max-width: 760px)').matches;
+  const buzz = (pattern) => { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch {} };
 
   // ---------- small helpers ----------
   const S = () => window.SS;
@@ -84,8 +89,10 @@
     item.end = null;
     item.status = 'live';
     run.currentId = item.id;
+    buzz(40);
   }
   function stopSpeaker(item, { noTransition } = {}) {
+    if (!noTransition) buzz([30, 60, 30]);
     item.end = now();
     item.status = 'done';
     const next = nextPending(item.id);
@@ -98,7 +105,7 @@
     item.status = status;
     if (status !== 'pending') {
       const next = nextPending(item.id);
-      if (next) run.currentId = next.id;
+      if (next && (run.currentId === item.id || !itemById(run.currentId))) run.currentId = next.id;
       logEvent(status, `${item.name} ${status === 'absent' ? 'marked absent' : 'skipped'}`);
     }
   }
@@ -186,7 +193,10 @@
     const el = root && root.querySelector('[data-sync]');
     if (!el) return;
     const msg = isDirty() ? (syncMsg && !syncMsg.startsWith('Synced') ? syncMsg : 'Saving…') : syncMsg || 'Synced';
-    el.textContent = msg;
+    // Phones get a short label; the full one is in the tooltip.
+    const short = !isDirty() ? '✓ Synced' : /offline/i.test(msg) ? 'Offline · saved' : /log in/i.test(msg) ? 'Log in to sync' : /error/i.test(msg) ? 'Retrying…' : 'Saving…';
+    el.textContent = isMobile() ? short : msg;
+    el.title = msg;
     el.className = `rt-sync ${isDirty() ? 'pending' : 'ok'}`;
   }
 
@@ -209,8 +219,16 @@
     const noteFocus = document.activeElement && document.activeElement.matches('[data-note]') ? document.activeElement.dataset.note : null;
     const scrollTop = root.querySelector('.rt-items') ? root.querySelector('.rt-items').scrollTop : 0;
 
+    const swaps = cur ? `
+                <button class="btn small" data-a="absent">Absent</button>
+                <button class="btn small" data-a="skip">Skip</button>
+                <button class="btn small" data-a="later">Move later</button>
+                ${cur.status !== 'pending' ? '<button class="btn small ghost" data-a="reset">Reset</button>' : ''}` : '';
+    const goBtn = !cur ? '' : cur.status === 'live'
+      ? '<button class="btn rt-big danger-solid rt-main-btn" data-a="stop">■ Done speaking <kbd>Space</kbd></button>'
+      : `<button class="btn primary rt-big rt-main-btn" data-a="go" ${run.tourEnd ? 'disabled' : ''}>▶ ${cur.status === 'done' ? 'Restart timing' : 'Start speaking'} <kbd>Space</kbd></button>`;
     root.innerHTML = `
-      <div class="rt">
+      <div class="rt rt-tab-${tab}">
         <div class="rt-head">
           <input class="rt-name" data-f="name" value="${esc(run.name)}" aria-label="Run name">
           <div class="rt-clock"><span>Tour clock</span><b data-clock="tour">${clock(t.tour, true)}</b></div>
@@ -218,52 +236,54 @@
             : !run.tourEnd ? '<button class="btn rt-big danger-solid" data-a="end-tour">■ End tour</button>'
             : '<button class="btn" data-a="reopen">Reopen tour</button>'}
           <span class="rt-sync" data-sync></span>
-          <span style="flex:1"></span>
-          <button class="btn small" data-a="report">🖨 Report</button>
-          ${offline ? '' : '<button class="btn small" data-a="runs">All runs</button>'}
+          <span class="rt-spacer"></span>
+          <button class="btn small rt-desk" data-a="report">🖨 Report</button>
+          ${offline ? '' : '<button class="btn small rt-desk" data-a="runs">All runs</button>'}
         </div>
 
         <div class="rt-grid">
-          <section class="panel rt-now">
-            ${cur ? `
-              <div class="rt-pos">Stop ${cur.n ?? '–'} · ${esc(cur.leg)}${cur.status !== 'pending' && cur.status !== 'live' ? ` · <span class="rt-chip ${cur.status}">${cur.status}</span>` : ''}</div>
-              <h2 class="rt-speaker">${esc(cur.name)}</h2>
-              <div class="rt-stop">${esc(cur.stop)} · ${esc(cur.group)}${cur.team ? ` · ${esc(cur.team)}` : ''}</div>
-              <div class="rt-timer ${cur.status === 'live' ? 'live' : ''}">
-                <b data-clock="speaker">${clock(speakSecs(cur))}</b><span>goal ${clock(cur.goal)}</span>
-                <div class="rt-bar"><i data-bar style="width:${Math.min(100, (speakSecs(cur) / cur.goal) * 100)}%"></i></div>
+          <div class="rt-left">
+            <section class="panel rt-now" data-pane="now">
+              ${cur ? `
+                <div class="rt-pos">Stop ${cur.n ?? '–'} · ${esc(cur.leg)}${cur.status !== 'pending' && cur.status !== 'live' ? ` · <span class="rt-chip ${cur.status}">${cur.status}</span>` : ''}</div>
+                <h2 class="rt-speaker">${esc(cur.name)}</h2>
+                <div class="rt-stop">${esc(cur.stop)} · ${esc(cur.group)}${cur.team ? ` · ${esc(cur.team)}` : ''}</div>
+                <div class="rt-timer ${cur.status === 'live' ? 'live' : ''}">
+                  <b data-clock="speaker">${clock(speakSecs(cur))}</b><span>goal ${clock(cur.goal)}</span>
+                  <div class="rt-bar"><i data-bar style="width:${Math.min(100, (speakSecs(cur) / cur.goal) * 100)}%"></i></div>
+                </div>
+                <div class="rt-actions">${goBtn}<span class="rt-swaps">${swaps}</span>
+                  <button class="btn small rt-mob" data-a="more" aria-label="More options for ${esc(cur.name)}">⋯ More</button></div>`
+              : '<p class="muted">No speakers on the run of show.</p>'}
+
+              <div class="rt-trans ${open ? 'live' : ''}">
+                <div><span class="lbl">Transition<span class="rt-desk"> / dead space</span></span><b data-clock="trans">${open ? clock(secsBetween(open.start)) : '–'}</b></div>
+                <button class="btn small ${open ? 'danger-solid' : ''}" data-a="trans" ${run.tourEnd ? 'disabled' : ''}>${open ? '■ End' : '▶ Start'}<span class="rt-desk"> transition</span> <kbd>T</kbd></button>
+                <label class="rt-auto"><input type="checkbox" data-f="auto" ${run.autoTransition ? 'checked' : ''}> <span class="rt-desk">Start automatically when a speaker finishes</span><span class="rt-mob">Auto</span></label>
               </div>
-              <div class="rt-actions">
-                ${cur.status === 'live'
-                  ? '<button class="btn rt-big danger-solid" data-a="stop">■ Done speaking <kbd>Space</kbd></button>'
-                  : `<button class="btn primary rt-big" data-a="go" ${run.tourEnd ? 'disabled' : ''}>▶ ${cur.status === 'done' ? 'Restart timing' : 'Start speaking'} <kbd>Space</kbd></button>`}
-                <button class="btn small" data-a="absent">Absent</button>
-                <button class="btn small" data-a="skip">Skip</button>
-                <button class="btn small" data-a="later">Move later</button>
-                ${cur.status !== 'pending' ? '<button class="btn small ghost" data-a="reset">Reset</button>' : ''}
-              </div>
-              <label class="field rt-note">Notes on ${esc(cur.name.split(' ')[0])} <kbd>N</kbd>
+
+              <div class="rt-upnext">${upNext ? `<span class="muted">Up next</span> <b>${esc(upNext.name)}</b> · ${esc(upNext.stop)}` : 'Nobody else is waiting.'}</div>
+
+              ${cur ? `<label class="field rt-note">Notes on ${esc(cur.name.split(' ')[0])} <kbd>N</kbd>
                 <textarea data-note="${esc(cur.id)}" rows="3" placeholder="Voice, eye contact, pace, what to practice…">${esc(cur.note)}</textarea></label>
-              ${cur.text ? `<details class="rt-script"><summary>Show script</summary><pre>${esc(cur.text)}</pre></details>` : ''}`
-            : '<p class="muted">No speakers on the run of show.</p>'}
+              ${cur.text ? `<details class="rt-script"><summary>Show script</summary><pre>${esc(cur.text)}</pre></details>` : ''}` : ''}
+            </section>
 
-            <div class="rt-trans ${open ? 'live' : ''}">
-              <div><span class="lbl">Transition / dead space</span><b data-clock="trans">${open ? clock(secsBetween(open.start)) : '–'}</b></div>
-              <button class="btn small ${open ? 'danger-solid' : ''}" data-a="trans" ${run.tourEnd ? 'disabled' : ''}>${open ? '■ End transition' : '▶ Start transition'} <kbd>T</kbd></button>
-              <label class="rt-auto"><input type="checkbox" data-f="auto" ${run.autoTransition ? 'checked' : ''}> Start automatically when a speaker finishes</label>
-            </div>
-
-            <div class="rt-upnext">${upNext ? `Up next: <b>${esc(upNext.name)}</b> · ${esc(upNext.stop)}` : 'Nobody else is waiting.'}</div>
-
-            <div class="rt-log">
+            <section class="panel rt-logp" data-pane="log">
+              <div class="rt-pane-head rt-mob"><h3>Flow log</h3><span class="muted">Tap to stamp the tour time</span></div>
               <div class="rt-log-btns">${QUICK_EVENTS.map((e) => `<button class="btn small" data-ev="${esc(e)}">${esc(e)}</button>`).join('')}
                 <button class="btn small" data-a="ev-note">+ Something happened…</button></div>
               <ol class="rt-events">${[...run.events].reverse().map((e) => `<li><span class="rt-ev-t">${run.tourStart && e.t >= run.tourStart ? clock(secsBetween(run.tourStart, e.t), true) : timeOfDay(e.t)}</span>
                 <span>${esc(e.type === 'note' ? e.text : e.text || e.type)}</span><button class="rt-x" data-del-ev="${esc(e.id)}" aria-label="Delete">×</button></li>`).join('') || '<li class="muted">Flow events will appear here with the tour time.</li>'}</ol>
-            </div>
-          </section>
+              <div class="rt-mob rt-run-opts">
+                <input type="text" class="rt-name-m" data-f="name" value="${esc(run.name)}" aria-label="Run name">
+                <button class="btn" data-a="report">🖨 Report</button>
+                ${offline ? '' : '<button class="btn" data-a="runs">All runs</button>'}
+              </div>
+            </section>
+          </div>
 
-          <section class="panel rt-list">
+          <section class="panel rt-list" data-pane="order">
             <div class="rt-list-head"><h3>Run order</h3>
               <span class="muted">${t.done}/${run.items.length} done${t.absent ? ` · ${t.absent} absent` : ''}${t.skipped ? ` · ${t.skipped} skipped` : ''}</span></div>
             <div class="rt-stats">
@@ -280,11 +300,18 @@
                 <div class="rt-it-time"><b ${i.status === 'live' ? `data-live="${esc(i.id)}"` : ''} class="${over ? 'over' : ''}">${i.start ? clock(s) : '–'}</b><small>/ ${clock(i.goal)}</small></div>
                 <span class="rt-chip ${i.status}">${i.status === 'pending' ? '' : i.status}</span>
                 ${i.note ? '<span class="rt-has-note" title="Has notes">✎</span>' : ''}
+                <span class="rt-grip rt-mob" aria-label="Drag to reorder">≡</span>
               </li>`;
             }).join('')}</ol>
-            <p class="rt-keys muted">Drag to change the order · click a speaker to pick them · <kbd>Space</kbd> start/stop · <kbd>T</kbd> transition · <kbd>↑</kbd><kbd>↓</kbd> choose speaker</p>
+            <p class="rt-keys muted"><span class="rt-desk">Drag to change the order · click a speaker to pick them · <kbd>Space</kbd> start/stop · <kbd>T</kbd> transition · <kbd>↑</kbd><kbd>↓</kbd> choose speaker</span><span class="rt-mob">Tap a speaker for options · drag ≡ to reorder</span></p>
           </section>
         </div>
+
+        <nav class="rt-tabs" aria-label="Run tour sections">
+          <button data-tab="now" class="${tab === 'now' ? 'on' : ''}"><b>●</b>Now</button>
+          <button data-tab="order" class="${tab === 'order' ? 'on' : ''}"><b>${t.done}/${run.items.length}</b>Order</button>
+          <button data-tab="log" class="${tab === 'log' ? 'on' : ''}"><b>${run.events.length}</b>Log</button>
+        </nav>
       </div>`;
 
     const list = root.querySelector('.rt-items');
@@ -293,6 +320,7 @@
       if (window.Sortable) {
         Sortable.create(list, {
           animation: 150, forceFallback: true, fallbackTolerance: 6,
+          handle: isMobile() ? '.rt-grip' : undefined, // on phones only the ≡ handle drags, so scrolling stays safe
           onEnd: () => {
             const order = [...list.querySelectorAll('[data-id]')].map((li) => li.dataset.id);
             run.items.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
@@ -302,7 +330,7 @@
         });
       }
       const curLi = list.querySelector('.current');
-      if (curLi && !scrollTop) curLi.scrollIntoView({ block: 'nearest' });
+      if (curLi && !scrollTop && !isMobile()) curLi.scrollIntoView({ block: 'nearest' });
     }
     if (noteFocus) {
       const ta = root.querySelector(`[data-note="${CSS.escape(noteFocus)}"]`);
@@ -326,6 +354,8 @@
     if (cur) {
       const s = speakSecs(cur);
       set('speaker', clock(s));
+      const key = `${cur.id}:${cur.start}`;
+      if (cur.status === 'live' && s >= cur.goal && !buzzed.has(key)) { buzzed.add(key); buzz([150, 90, 150]); }
       const bar = root.querySelector('[data-bar]');
       if (bar) {
         bar.style.width = `${Math.min(100, (s / cur.goal) * 100)}%`;
@@ -339,13 +369,20 @@
     fn();
     changed();
     draw();
+    manageWakeLock();
   }
 
   function bind() {
     root.addEventListener('click', (e) => {
+      const tb = e.target.closest('[data-tab]');
+      if (tb) return showTab(tb.dataset.tab);
+      if (e.target.closest('.rt-grip')) return;
       const b = e.target.closest('[data-a],[data-ev],[data-del-ev]');
       const li = e.target.closest('.rt-item');
-      if (!b && li) return act(() => { run.currentId = li.dataset.id; });
+      if (!b && li) {
+        if (isMobile()) return openSheet(itemById(li.dataset.id));
+        return act(() => { run.currentId = li.dataset.id; });
+      }
       if (!b) return;
       const cur = current();
       if (b.dataset.ev) return act(() => { ensureTourStarted(); logEvent('flow', b.dataset.ev); });
@@ -361,6 +398,7 @@
         case 'reset': return cur && act(() => markItem(cur, 'pending'));
         case 'later': return cur && act(() => moveLater(cur));
         case 'trans': return act(toggleTransition);
+        case 'more': return cur && openSheet(cur);
         case 'ev-note': {
           const text = prompt('What happened?');
           if (text && text.trim()) act(() => { ensureTourStarted(); logEvent('note', text.trim()); });
@@ -391,6 +429,72 @@
     });
   }
 
+  function showTab(name) {
+    tab = name;
+    const el = root.querySelector('.rt');
+    if (el) el.className = `rt rt-tab-${tab}`;
+    root.querySelectorAll('.rt-tabs [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    window.scrollTo({ top: 0 });
+  }
+
+  // Bottom sheet with everything you can do to one speaker (phones, and "More" on the Now tab).
+  function openSheet(item) {
+    if (!item) return;
+    document.querySelector('.rt-sheet-wrap')?.remove();
+    const live = liveItem();
+    const wrap = document.createElement('div');
+    wrap.className = 'rt-sheet-wrap';
+    const canStart = !run.tourEnd && item.status !== 'live';
+    wrap.innerHTML = `<div class="rt-sheet" role="dialog" aria-label="Options for ${esc(item.name)}">
+      <div class="rt-sheet-head"><b>${esc(item.name)}</b><span class="muted">#${item.n ?? '–'} · ${esc(item.stop)}${item.start ? ` · ${clock(speakSecs(item))}` : ''}</span></div>
+      ${canStart ? `<button class="btn primary" data-s="start">▶ Start ${esc(item.name.split(' ')[0])} now${live && live !== item ? `<small>stops ${esc(live.name.split(' ')[0])}'s timer</small>` : ''}</button>` : ''}
+      ${item.status === 'live' ? '<button class="btn danger-solid" data-s="stop">■ Done speaking</button>' : ''}
+      ${run.currentId !== item.id ? '<button class="btn" data-s="select">Make them the current speaker</button>' : ''}
+      <div class="rt-sheet-row">
+        <button class="btn" data-s="absent">Absent</button>
+        <button class="btn" data-s="skip">Skip</button>
+        <button class="btn" data-s="later">Move later</button>
+      </div>
+      ${item.status !== 'pending' ? '<button class="btn ghost" data-s="reset">Reset their timing</button>' : ''}
+      <button class="btn ghost" data-s="close">Cancel</button>
+    </div>`;
+    document.body.appendChild(wrap);
+    requestAnimationFrame(() => wrap.classList.add('on'));
+    const close = () => wrap.remove();
+    wrap.addEventListener('click', (e) => {
+      if (e.target === wrap) return close();
+      const b = e.target.closest('[data-s]');
+      if (!b) return;
+      const a = b.dataset.s;
+      close();
+      if (a === 'close') return;
+      act(() => {
+        if (a === 'start') { startSpeaker(item); tab = 'now'; }
+        if (a === 'stop') stopSpeaker(item);
+        if (a === 'select') { run.currentId = item.id; tab = 'now'; }
+        if (a === 'absent') markItem(item, 'absent');
+        if (a === 'skip') markItem(item, 'skipped');
+        if (a === 'later') moveLater(item);
+        if (a === 'reset') markItem(item, 'pending');
+      });
+    });
+  }
+
+  // Keep the screen on while the tour is running (phones and laptops that support it).
+  async function manageWakeLock() {
+    const want = run && run.tourStart && !run.tourEnd && root && document.contains(root) && document.visibilityState === 'visible';
+    try {
+      if (want && !wakeLock && navigator.wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } else if (!want && wakeLock) {
+        await wakeLock.release();
+        wakeLock = null;
+      }
+    } catch { wakeLock = null; }
+  }
+  document.addEventListener('visibilitychange', manageWakeLock);
+
   function onKey(e) {
     if (!root || !document.contains(root) || !run) return document.removeEventListener('keydown', onKey);
     const typing = e.target.matches('input, textarea, select');
@@ -419,6 +523,7 @@
   function openConsole() {
     if (!root.dataset.bound) { bind(); root.dataset.bound = '1'; }
     draw();
+    manageWakeLock();
     if (!tick) tick = setInterval(update, 250);
     document.removeEventListener('keydown', onKey);
     document.addEventListener('keydown', onKey);

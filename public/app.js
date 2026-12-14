@@ -447,9 +447,13 @@
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
     const tabs = [['tour', 'Tour & river'], ['groups', 'Groups'], ['teams', 'Teams'], ['students', 'Students'], ['resources', 'Resources'], ['print', 'Print'], ['run', '▶ Run tour']];
-    $app.innerHTML = `${topbar(`<nav>${tabs.map(([k, l]) => `<button data-tab="${k}" class="${state.tab === k ? 'on' : ''}">${l}</button>`).join('')}</nav>`, 'Guide')}<main id="view"></main>`;
-    $app.querySelector('[data-act="logout"]').onclick = logout;
-    $app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { location.hash = b.dataset.tab; }));
+    const navSelect = `<select class="nav-select" aria-label="Go to page">${tabs.map(([k, l]) => `<option value="${k}"${state.tab === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    $app.innerHTML = `${topbar(`<nav>${tabs.map(([k, l]) => `<button data-tab="${k}" class="${state.tab === k ? 'on' : ''}">${l}</button>`).join('')}</nav>${navSelect}`, 'Guide')}<main id="view"></main>`;
+    document.body.classList.toggle('on-run', state.tab === 'run');
+    const bar = $app.querySelector('.topbar');
+    bar.querySelector('[data-act="logout"]').onclick = logout;
+    bar.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { location.hash = b.dataset.tab; }));
+    bar.querySelector('.nav-select').onchange = (e) => { location.hash = e.target.value; };
     const view = $app.querySelector('#view');
     if (state.tab === 'groups') return renderGroups(view);
     if (state.tab === 'teams') return renderTeams(view);
