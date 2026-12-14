@@ -159,6 +159,7 @@ const byStop = {
       'In 1986 this area was all industrial and almost nobody came here, so many people thought it was a mistake to build here. Today the South Loop is one of the most popular neighborhoods in Chicago.',
     ],
   },
+  'east-bank-club': { year: 1974, architect: 'Ezra Gordon and Jack Levin', stories: [] },
   'ohio-bridge-house': {
     year: 1914, architect: '',
     stories: [
