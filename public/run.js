@@ -255,12 +255,10 @@
           ${!run.tourStart ? '<button class="btn primary rt-big" data-a="start-tour">▶ Start<span class="rt-w"> tour</span></button>'
             : !run.tourEnd ? '<button class="btn rt-big danger-solid" data-a="end-tour">■ End<span class="rt-w"> tour</span></button>'
             : '<button class="btn" data-a="reopen">Reopen tour</button>'}
-          ${(() => { const fa = openFreeAgent(); return `<button class="btn rt-fa ${fa ? 'live' : ''}" data-a="fa" ${run.tourEnd ? 'disabled' : ''} title="Time a free agent (unscheduled speaker) · F">
-            ${fa ? '■' : '🎤'} <span class="rt-fa-l">Free agent</span>${fa ? ` <b data-clock="fa">${clock(secsBetween(fa.start))}</b>` : ''}<kbd>F</kbd></button>`; })()}
           <span class="rt-sync" data-sync></span>
           <span class="rt-spacer"></span>
           <button class="btn small rt-desk" data-a="report">🖨 Report</button>
-          ${offline ? '' : '<button class="btn small rt-desk" data-a="runs">All runs</button>'}
+          <button class="btn small rt-desk" data-a="runs">All runs</button>
         </div>
 
         <div class="rt-grid">
@@ -282,6 +280,8 @@
                 <div><span class="lbl">Transition<span class="rt-desk"> / dead space</span></span><b data-clock="trans">${open ? clock(secsBetween(open.start)) : '–'}</b></div>
                 <button class="btn small ${open ? 'danger-solid' : ''}" data-a="trans" ${run.tourEnd ? 'disabled' : ''}>${open ? '■ End' : '▶ Start'}<span class="rt-desk"> transition</span> <kbd>T</kbd></button>
                 <label class="rt-auto"><input type="checkbox" data-f="auto" ${run.autoTransition ? 'checked' : ''}> <span class="rt-desk">Start automatically when a speaker finishes</span><span class="rt-mob">Auto</span></label>
+                ${(() => { const fa = openFreeAgent(); return `<button class="btn rt-fa ${fa ? 'live' : ''}" data-a="fa" ${run.tourEnd ? 'disabled' : ''} title="Time a free agent (unscheduled speaker filling transition time) · F">
+                  ${fa ? '■ End free agent' : '🎤 Free agent'}${fa ? ` <b data-clock="fa">${clock(secsBetween(fa.start))}</b>` : ''}<kbd>F</kbd></button>`; })()}
               </div>
 
               <div class="rt-upnext">${upNext ? `<span class="muted">Up next</span> <b>${esc(upNext.name)}</b> · ${esc(upNext.stop)}` : 'Nobody else is waiting.'}</div>
@@ -301,7 +301,7 @@
                 <span data-sync-text></span>
                 <input type="text" class="rt-name-m" data-f="name" value="${esc(run.name)}" aria-label="Run name">
                 <button class="btn" data-a="report">🖨 Report</button>
-                ${offline ? '' : '<button class="btn" data-a="runs">All runs</button>'}
+                <button class="btn" data-a="runs">All runs</button>
               </div>
             </section>
           </div>
@@ -433,7 +433,10 @@
           return;
         }
         case 'report': return printReport(run);
-        case 'runs': return showLanding();
+        case 'runs':
+          // Opened without a connection: reload into the full guide app once signal is back.
+          if (offline) return navigator.onLine ? (sync().finally(() => location.reload())) : toast('No connection yet. Everything is saved on this device.');
+          return showLanding();
       }
     });
     root.addEventListener('input', (e) => {
@@ -610,6 +613,7 @@
 
   // ---------- landing: start a run, resume, past runs ----------
   async function showLanding() {
+    tab = 'now'; // a run opened from here always starts on the Now tab
     const local = readLocal();
     if (!root) return;
     root.innerHTML = `<div class="rt-landing">
@@ -683,6 +687,7 @@
       app.innerHTML = `<header class="topbar"><div class="brand"><span>Skyline Speakers · Run tour</span></div><div class="spacer"></div>
         <span class="who">No connection · working from this device</span></header><main class="rt-root" id="rt-offline"></main>`;
       root = app.querySelector('#rt-offline');
+      document.body.classList.add('on-run');
       syncMsg = 'Offline · saved on this device';
       openConsole();
     },

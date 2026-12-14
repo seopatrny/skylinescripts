@@ -312,10 +312,11 @@ table.students .pin { font-family: ui-monospace, Menlo, monospace; font-weight: 
 .btn.rt-big { padding: 11px 18px; font-size: 16px; }
 .btn.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
 .btn kbd, .rt-keys kbd, .rt-note kbd { font: 600 11px ui-monospace, Menlo, monospace; padding: 1px 5px; border-radius: 4px; border: 1px solid currentColor; opacity: .7; margin-left: 4px; }
+.rt-trans .btn.rt-fa { flex: 1 1 100%; justify-content: center; }
 .btn.rt-fa { gap: 6px; padding: 9px 14px; border: 2px solid #7b4ce0; color: #7b4ce0; font-weight: 800; }
 .btn.rt-fa:hover { background: color-mix(in srgb, #7b4ce0 10%, var(--panel)); }
 .btn.rt-fa.live { background: #7b4ce0; color: #fff; animation: rt-pulse 1.6s ease-in-out infinite; }
-.btn.rt-fa b { font-variant-numeric: tabular-nums; }
+.btn.rt-fa b, .rt-trans .btn.rt-fa b { font-size: inherit; font-variant-numeric: tabular-nums; }
 @keyframes rt-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, #7b4ce0 30%, transparent); } }
 .rt-sync { font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 99px; }
 .rt-sync.ok { color: var(--good); background: color-mix(in srgb, var(--good) 12%, transparent); }
@@ -516,7 +517,7 @@ details.resources p { margin: 8px 0; line-height: 1.55; }
   .topbar .brand span { display: none; }
   .topbar .who { display: none; }
 
-  body.on-run main { padding: 0 12px calc(86px + env(safe-area-inset-bottom)); }
+  body.on-run main, main.rt-root { padding: 0 12px calc(96px + env(safe-area-inset-bottom)); }
   .rt-desk, .rt kbd { display: none !important; }
   .rt-mob { display: revert; }
   .btn.rt-mob { display: inline-flex; }
@@ -534,8 +535,7 @@ details.resources p { margin: 8px 0; line-height: 1.55; }
   .rt-sync { font-size: 0; padding: 0; width: 12px; height: 12px; border-radius: 50%; flex: none; }
   .rt-sync.ok { background: var(--good); }
   .rt-sync.pending { background: var(--warn); }
-  .btn.rt-fa { padding: 9px 10px; font-size: 14px; white-space: nowrap; }
-  .btn.rt-fa.live .rt-fa-l { display: none; }
+  .btn.rt-fa { padding: 12px 10px; font-size: 16px; white-space: nowrap; }
   .rt-stats { grid-template-columns: 1fr 1fr; }
 
   .rt-now { padding: 14px 16px; gap: 10px; }
@@ -545,11 +545,12 @@ details.resources p { margin: 8px 0; line-height: 1.55; }
   .rt-actions .rt-swaps { display: none; }
   .btn.rt-main-btn { justify-content: center; padding: 18px 12px; font-size: 19px; border-radius: 14px; }
   .rt-actions [data-a="more"] { padding: 0 14px; font-size: 15px; }
-  .rt-trans { flex-wrap: nowrap; padding: 8px 12px; gap: 10px; }
+  .rt-trans { flex-wrap: wrap; padding: 8px 12px; gap: 8px 10px; }
   .rt-trans > div { flex: 1; display: flex; align-items: baseline; gap: 8px; }
   .rt-trans .lbl { display: inline; }
   .rt-trans b { font-size: 22px; }
   .rt-trans .btn { padding: 9px 14px; font-size: 15px; }
+  .rt-trans .btn.rt-fa { padding: 13px 10px; font-size: 16px; }
   .rt-upnext { font-size: 15px; }
   .rt-note textarea { font-size: 16px; } /* 16px stops iPhone zooming in */
 
